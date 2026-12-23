@@ -235,8 +235,9 @@ fn archive_tree(store: &Store, url: &str, name: &str) -> Result<String> {
                 }
             }
 
-            archive::extract(&bytes, &tmp).with_context(|| format!("extract {url}"))?;
-            fs::rename(&tmp, &path)?;
+            let root = archive::extract(&bytes, &tmp).with_context(|| format!("extract {url}"))?;
+            fs::rename(&root, &path)?;
+            fs::remove_dir_all(&tmp)?;
             now
         }
     };

@@ -14,7 +14,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -101,6 +101,44 @@ fn archive_fallback() {
     let out = env.run(&["path", "npm:insecure@1.0.0"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("insecure tarball url"));
+}
+
+/// Neither a crafted archive nor the caller's directory can write outside the store or run commands.
+#[test]
+fn untrusted_input() {
+    let env = Env::new("untrusted_input");
+    let pwned = env.dir.join("pwned");
+
+    // Entry absolute once its top-level directory is dropped.
+    env.npm("absolute", "1.0.0", None, None);
+    let entry = format!("package/{}", pwned.display());
+    env.registry.serve("/tarballs/absolute-1.0.0.tgz", raw_tarball(&entry));
+    let path = env.ok(&["path", "npm:absolute@1.0.0"]);
+    assert!(!pwned.exists());
+    assert!(Path::new(&path).join(pwned.strip_prefix("/").unwrap()).is_file());
+
+    env.npm("parent", "1.0.0", None, None);
+    env.registry.serve("/tarballs/parent-1.0.0.tgz", raw_tarball("package/../../../../pwned"));
+    assert!(!env.run(&["path", "npm:parent@1.0.0"]).status.success());
+    assert!(!pwned.exists());
+
+    // The current directory looks like a bare repo, whose config makes git run a command.
+    let repo = env.repo("foo");
+    repo.commit(&[("lib.rs", "")]);
+    repo.git(&["tag", "v1.0.0"]);
+    env.npm("foo", "1.0.0", Some(&json!("https://git.test/foo")), None);
+
+    let cwd = env.dir.join("bare");
+    git(&env.dir, &["init", "-q", "--bare", "bare"]);
+    git(&cwd, &["config", "protocol.ext.allow", "always"]);
+    git(&cwd, &["config", &format!("url.ext::touch {} .insteadOf", pwned.display()), "https://git.test/foo"]);
+
+    // Git must not resolve a relative store against another directory.
+    let env = Env { store: "../relative".into(), ..env };
+    let out = env.command(&cwd, &["path", "npm:foo@1.0.0"]).current_dir(&cwd).output().unwrap();
+    assert!(!pwned.exists());
+    let path = PathBuf::from(stdout(&out));
+    assert!(path.is_absolute() && path.join("lib.rs").is_file(), "{}", path.display());
 }
 
 #[test]
@@ -992,6 +1030,35 @@ impl Env {
 
         path
     }
+}
+
+/// Archive of one empty file at `entry`, written by hand: the tar CLI sanitizes entry names.
+fn raw_tarball(entry: &str) -> Vec<u8> {
+    let mut header = [0; 512];
+    let mut put = |at: usize, field: &str| header[at..at + field.len()].copy_from_slice(field.as_bytes());
+
+    // The name field is short: directories go in the prefix field.
+    let (dir, name) = entry.rsplit_once('/').unwrap();
+    assert!(name.len() <= 100 && dir.len() <= 155, "{entry}");
+    put(0, name);
+    put(345, dir);
+    put(100, "0000644\0");
+    put(124, "00000000000\0");
+    put(136, "00000000000\0");
+    put(148, "        ");
+    put(156, "0");
+    put(257, "ustar\x0000");
+
+    let checksum: u32 = header.iter().map(|b| u32::from(*b)).sum();
+    header[148..156].copy_from_slice(format!("{checksum:06o}\0 ").as_bytes());
+
+    let mut gzip = Command::new("gzip").arg("-c").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut stdin = gzip.stdin.take().unwrap();
+    stdin.write_all(&header).unwrap();
+    stdin.write_all(&[0; 1024]).unwrap();
+    drop(stdin);
+
+    gzip.wait_with_output().unwrap().stdout
 }
 
 fn stdout(out: &Output) -> String {

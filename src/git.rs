@@ -8,15 +8,17 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-fn git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
+/// Where commands on remotes run. The current directory may be untrusted, and git runs commands from
+/// the config of a repository it finds there.
+const NEUTRAL_DIR: &str = "/";
+
+fn git(dir: impl AsRef<Path>, args: &[&str]) -> Result<String> {
     let mut cmd = Command::new("git");
 
-    if let Some(dir) = dir {
-        cmd.arg("-C").arg(dir);
-    }
-
     // Agents cannot answer prompts. An empty GIT_ASKPASS also disables core.askPass and SSH_ASKPASS.
-    cmd.args(args)
+    cmd.arg("-C")
+        .arg(dir.as_ref())
+        .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ASKPASS", "")
         .env("SSH_ASKPASS_REQUIRE", "never")
@@ -79,22 +81,22 @@ impl fmt::Display for Commit {
     }
 }
 
-/// Blobless bare clone: full history, file contents fetched on demand.
+/// Blobless bare clone into the absolute `dir`: full history, file contents fetched on demand.
 pub fn clone(url: &str, dir: &Path) -> Result<()> {
     let dir = dir.to_str().context("non UTF-8 store path")?;
-    git(None, &["clone", "-q", "--bare", "--filter=blob:none", "--", url, dir])?;
+    git(NEUTRAL_DIR, &["clone", "-q", "--bare", "--filter=blob:none", "--", url, dir])?;
     Ok(())
 }
 
 /// Fetches the file contents missing from the history of the commit checked out in `tree`.
 pub fn backfill(tree: &Path) -> Result<()> {
-    git(Some(tree), &["backfill"])?;
+    git(tree, &["backfill"])?;
     Ok(())
 }
 
 /// Tags of the remote repository at `url`, with their commit.
 pub fn remote_tags(url: &str) -> Result<HashMap<String, Commit>> {
-    let out = git(None, &["ls-remote", "--tags", "--", url])?;
+    let out = git(NEUTRAL_DIR, &["ls-remote", "--tags", "--", url])?;
     let mut tags = HashMap::new();
 
     for (commit, tag) in out.lines().filter_map(|l| l.split_once("\trefs/tags/")) {
@@ -118,36 +120,36 @@ pub fn remote_tags(url: &str) -> Result<HashMap<String, Commit>> {
 pub fn fetch(repo: &Path, refspecs: &[&str]) -> Result<()> {
     let mut args = vec!["fetch", "-q", "origin"];
     args.extend(refspecs);
-    git(Some(repo), &args)?;
+    git(repo, &args)?;
     Ok(())
 }
 
 /// Commit of `rev`, if it exists locally.
 pub fn resolve(repo: &Path, rev: &str) -> Option<Commit> {
-    let out = git(Some(repo), &["rev-parse", "-q", "--verify", "--end-of-options", &format!("{rev}^{{commit}}")]);
+    let out = git(repo, &["rev-parse", "-q", "--verify", "--end-of-options", &format!("{rev}^{{commit}}")]);
     Commit::parse(&out.ok()?)
 }
 
 /// Branch the remote HEAD pointed to at clone time.
 pub fn head_branch(repo: &Path) -> Result<String> {
-    git(Some(repo), &["symbolic-ref", "--short", "HEAD"])
+    git(repo, &["symbolic-ref", "--short", "HEAD"])
 }
 
 /// Adds a detached worktree at `rev`.
 pub fn worktree_add(repo: &Path, tree: &Path, rev: &str) -> Result<()> {
     let tree = tree.to_str().context("non UTF-8 store path")?;
-    git(Some(repo), &["worktree", "add", "-q", "--detach", tree, rev])?;
+    git(repo, &["worktree", "add", "-q", "--detach", tree, rev])?;
     Ok(())
 }
 
 /// Drops worktree metadata whose directory is gone.
 pub fn worktree_prune(repo: &Path) -> Result<()> {
-    git(Some(repo), &["worktree", "prune"])?;
+    git(repo, &["worktree", "prune"])?;
     Ok(())
 }
 
 /// Moves a worktree to `rev`, discarding local changes.
 pub fn checkout(tree: &Path, rev: &str) -> Result<()> {
-    git(Some(tree), &["checkout", "-q", "--force", "--detach", rev])?;
+    git(tree, &["checkout", "-q", "--force", "--detach", rev])?;
     Ok(())
 }

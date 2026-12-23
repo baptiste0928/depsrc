@@ -90,7 +90,8 @@ impl Store {
             anyhow::bail!("cannot locate the store: set HOME or --store");
         };
 
-        Ok(Store { root })
+        // Git commands run from other directories.
+        Ok(Store { root: std::path::absolute(root)? })
     }
 
     /// Located store, created if missing.
