@@ -1,7 +1,7 @@
 {
   description = "Fetch dependency sources with their git history, for agents to read";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  inputs.nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.xz";
 
   outputs =
     { self, nixpkgs }:
@@ -29,12 +29,15 @@
             pname = "depsrc";
             version = (pkgs.lib.importTOML ./Cargo.toml).package.version;
             src = self;
-            cargoHash = "sha256-CusI5wH57M/DXKdrp4nRArg8RVGWtWsQraO27mgBAUk=";
+            cargoHash = "sha256-BTOf+0CcqXc75q1gSw6eysAiRjt5wjblcBVn29h0VW0=";
 
             nativeBuildInputs = [
               pkgs.makeWrapper
               pkgs.installShellFiles
+              pkgs.pkg-config
             ];
+            # nixpkgs makes aws-lc-sys link the system library.
+            buildInputs = [ pkgs.aws-lc ];
             nativeCheckInputs = runtime;
 
             # The user's PATH comes after, for ssh and git helpers.

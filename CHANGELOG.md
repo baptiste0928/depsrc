@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Registry connections now prefer post-quantum key exchange.
+
 ### Security
 
 - A crafted registry archive can no longer write files outside the store.
