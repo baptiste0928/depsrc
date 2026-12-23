@@ -29,7 +29,7 @@
             pname = "depsrc";
             version = (pkgs.lib.importTOML ./Cargo.toml).package.version;
             src = self;
-            cargoHash = "sha256-BTOf+0CcqXc75q1gSw6eysAiRjt5wjblcBVn29h0VW0=";
+            cargoHash = "sha256-ry2zqpNpkJH4JUy2+xLX+CfOw8COUcYGf5z7RiMj7s0=";
 
             nativeBuildInputs = [
               pkgs.makeWrapper
